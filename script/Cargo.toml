@@ -1,11 +1,11 @@
 [package]
 version = "0.1.0"
-name = "fibonacci-script"
+name = "algo-txn-prover-script"
 edition = "2021"
-default-run = "fibonacci"
+default-run = "algo-txn-prover"
 
 [[bin]]
-name = "fibonacci"
+name = "algo-txn-prover"
 path = "src/bin/main.rs"
 
 [[bin]]
@@ -26,7 +26,7 @@ hex = "0.4.3"
 alloy-sol-types = { workspace = true }
 algo-txn-prover-lib = { path = "../lib" }
 dotenv = "0.15.0"
-algod_client = { workspace = true }
+algod_client = { workspace = true, features = ["default_client"] }
 tokio = "1.49.0"
 
 [build-dependencies]

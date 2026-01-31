@@ -15,7 +15,7 @@ use clap::Parser;
 use sp1_sdk::{include_elf, ProverClient, SP1Stdin};
 
 /// The ELF (executable and linkable format) file for the Succinct RISC-V zkVM.
-pub const FIBONACCI_ELF: &[u8] = include_elf!("fibonacci-program");
+pub const PROVER_ELF: &[u8] = include_elf!("algo-txn-prover-program");
 
 /// The arguments for the command.
 #[derive(Parser, Debug)]
@@ -68,11 +68,6 @@ fn main() {
     let client = ProverClient::from_env();
 
     // Setup the inputs.
-    // let block = sp1_zkvm::io::read::<Block>();
-    //
-    // let txn_idx = sp1_zkvm::io::read::<u64>();
-    // let sender = sp1_zkvm::io::read::<[u8; 32]>();
-
     let sender_input = block.transactions.as_ref().unwrap()[1]
         .signed_transaction
         .transaction
@@ -80,29 +75,29 @@ fn main() {
         .sender
         .0;
     let mut stdin = SP1Stdin::new();
-    stdin.write(&block);
+    stdin.write(&block.to_msgpack().unwrap()); // block
     stdin.write(&(1u64)); // txn_idx
     stdin.write(&sender_input); // sender
-
-    println!("Block round: {:?}", block.round);
+    println!("Block round: {:?}", block.round.unwrap());
 
     if args.execute {
         // Execute the program
-        let (mut output, report) = client.execute(FIBONACCI_ELF, &stdin).run().unwrap();
+        let (mut output, report) = client.execute(PROVER_ELF, &stdin).run().unwrap();
         println!("Program executed successfully.");
 
         // Read the output.
         let root: [u8; 32] = output.read();
-        println!("Committed root: {:x?}", root);
-
         let sender: [u8; 32] = output.read();
-        println!("Committed sender: {:x?}", sender);
 
         // Record the number of cycles executed.
         println!("Number of cycles: {}", report.total_instruction_count());
+
+        assert_eq!(sender, sender_input);
+        assert_eq!(root, block.transactions_root_sha256.unwrap().as_slice());
+        println!("Output verified successfully.");
     } else {
         // Setup the program for proving.
-        let (pk, vk) = client.setup(FIBONACCI_ELF);
+        let (pk, vk) = client.setup(PROVER_ELF);
 
         // Generate the proof
         let proof = client

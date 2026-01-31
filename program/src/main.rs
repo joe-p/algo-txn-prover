@@ -5,9 +5,11 @@ use algo_txn_prover_lib::txn_merkle_tree;
 use algod_client::models::Block;
 
 pub fn main() {
-    let block = sp1_zkvm::io::read::<Block>();
+    let block_bytes = sp1_zkvm::io::read::<Vec<u8>>();
     let txn_idx = sp1_zkvm::io::read::<u64>();
     let sender = sp1_zkvm::io::read::<[u8; 32]>();
+
+    let block = Block::from_msgpack(&block_bytes).unwrap();
 
     let txn = block
         .clone()
