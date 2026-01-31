@@ -78,11 +78,6 @@ impl MerkleTreeBuilder {
         Self { leaf_hash_id }
     }
 
-    /// Creates a builder with Message (MX) as the leaf hash ID (default for Algorand)
-    pub fn with_message_hash() -> Self {
-        Self::new(HashId::Message)
-    }
-
     /// Builds a Merkle tree from the given elements
     pub fn build(&self, elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
         let arraylen = elements.len();
@@ -130,7 +125,7 @@ impl MerkleTreeBuilder {
 
 impl Default for MerkleTreeBuilder {
     fn default() -> Self {
-        Self::with_message_hash()
+        Self::new(HashId::Message)
     }
 }
 
@@ -266,11 +261,6 @@ impl MerkleVerifier {
         Self { leaf_hash_id }
     }
 
-    /// Creates a verifier with Message (MX) as the leaf hash ID (default for Algorand)
-    pub fn with_message_hash() -> Self {
-        Self::new(HashId::Message)
-    }
-
     /// Verifies a vector commitment proof
     pub fn verify_vector_commitment(
         &self,
@@ -335,7 +325,7 @@ impl MerkleVerifier {
 
 impl Default for MerkleVerifier {
     fn default() -> Self {
-        Self::with_message_hash()
+        Self::new(HashId::Message)
     }
 }
 
@@ -348,34 +338,15 @@ impl Block {
     /// TxnMerkleTree returns a cryptographic commitment to the transactions in the
     /// block, along with their ApplyData, as a Merkle tree using SHA-256.
     pub fn txn_merkle_tree(&self) -> Result<Tree, MerkleError> {
-        MerkleTreeBuilder::with_message_hash().build(&self.serialize_transactions())
+        MerkleTreeBuilder::new(HashId::Message).build(&self.serialize_transactions())
     }
 
     /// TxnMerkleTreeVectorCommitment returns a cryptographic commitment to the transactions in the
     /// block, along with their ApplyData, as a Merkle tree vector commitment, using SHA-256.
     pub fn txn_merkle_tree_vector_commitment(&self) -> Result<Tree, MerkleError> {
-        MerkleTreeBuilder::with_message_hash()
+        MerkleTreeBuilder::new(HashId::Message)
             .build_vector_commitment(&self.serialize_transactions())
     }
-}
-
-/// BuildVectorCommitmentTree constructs a Merkle tree given an array.
-/// The tree returned from this function can function as a vector commitment which has position binding property.
-/// Uses HashId::Message (MX) for leaves by default.
-pub fn build_vector_commitment_tree(elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
-    MerkleTreeBuilder::with_message_hash().build_vector_commitment(elements)
-}
-
-/// Build constructs a Merkle tree given an array of byte vectors.
-/// Uses HashId::Message (MX) for leaves by default.
-pub fn build(elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
-    MerkleTreeBuilder::with_message_hash().build(elements)
-}
-
-/// BuildFromPrehashed constructs a Merkle tree from pre-hashed leaves.
-/// This is useful for testing with KAT (Known Answer Test) vectors.
-pub fn build_from_prehashed(leaves: &[Vec<u8>]) -> Result<Tree, MerkleError> {
-    MerkleTreeBuilder::with_message_hash().build_from_prehashed(leaves)
 }
 
 // Generate vector commitment elements by extending to power of 2
@@ -626,39 +597,24 @@ mod tests {
 
     #[test]
     fn test_empty_tree() {
-        let block = Block {
-            transactions: vec![],
-        };
-        let tree = block.txn_merkle_tree().unwrap();
+        let builder = MerkleTreeBuilder::new(HashId::Message);
+        let tree = builder.build(&[]).unwrap();
         assert!(tree.levels.is_empty());
         assert!(tree.root().is_empty());
     }
 
     #[test]
     fn test_single_element() {
-        let block = Block {
-            transactions: vec![Transaction {
-                data: vec![1, 2, 3],
-            }],
-        };
-        let tree = block.txn_merkle_tree().unwrap();
+        let builder = MerkleTreeBuilder::new(HashId::Message);
+        let tree = builder.build(&[vec![1, 2, 3]]).unwrap();
         assert_eq!(tree.levels.len(), 1);
         assert_eq!(tree.levels[0].len(), 1);
     }
 
     #[test]
     fn test_two_elements() {
-        let block = Block {
-            transactions: vec![
-                Transaction {
-                    data: vec![1, 2, 3],
-                },
-                Transaction {
-                    data: vec![4, 5, 6],
-                },
-            ],
-        };
-        let tree = block.txn_merkle_tree().unwrap();
+        let builder = MerkleTreeBuilder::new(HashId::Message);
+        let tree = builder.build(&[vec![1, 2, 3], vec![4, 5, 6]]).unwrap();
         assert_eq!(tree.levels.len(), 2);
         assert_eq!(tree.levels[0].len(), 2);
         assert_eq!(tree.levels[1].len(), 1);
@@ -666,20 +622,10 @@ mod tests {
 
     #[test]
     fn test_three_elements() {
-        let block = Block {
-            transactions: vec![
-                Transaction {
-                    data: vec![1, 2, 3],
-                },
-                Transaction {
-                    data: vec![4, 5, 6],
-                },
-                Transaction {
-                    data: vec![7, 8, 9],
-                },
-            ],
-        };
-        let tree = block.txn_merkle_tree().unwrap();
+        let builder = MerkleTreeBuilder::new(HashId::Message);
+        let tree = builder
+            .build(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8, 9]])
+            .unwrap();
         // With 3 elements: level 0 has 3 leaves, level 1 has 2 nodes, level 2 has 1 root
         assert_eq!(tree.levels.len(), 3);
         assert_eq!(tree.levels[0].len(), 3);
@@ -689,20 +635,10 @@ mod tests {
 
     #[test]
     fn test_vector_commitment() {
-        let block = Block {
-            transactions: vec![
-                Transaction {
-                    data: vec![1, 2, 3],
-                },
-                Transaction {
-                    data: vec![4, 5, 6],
-                },
-                Transaction {
-                    data: vec![7, 8, 9],
-                },
-            ],
-        };
-        let tree = block.txn_merkle_tree_vector_commitment().unwrap();
+        let builder = MerkleTreeBuilder::new(HashId::Message);
+        let tree = builder
+            .build_vector_commitment(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8, 9]])
+            .unwrap();
         assert!(tree.is_vector_commitment);
         assert_eq!(tree.num_of_elements, 3);
         // Should be padded to power of 2 (4 leaves)
@@ -711,17 +647,8 @@ mod tests {
 
     #[test]
     fn test_proof_generation() {
-        let block = Block {
-            transactions: vec![
-                Transaction {
-                    data: vec![1, 2, 3],
-                },
-                Transaction {
-                    data: vec![4, 5, 6],
-                },
-            ],
-        };
-        let tree = block.txn_merkle_tree().unwrap();
+        let builder = MerkleTreeBuilder::new(HashId::Message);
+        let tree = builder.build(&[vec![1, 2, 3], vec![4, 5, 6]]).unwrap();
         let proof = tree.prove(0).unwrap();
         assert_eq!(proof.path.len(), 1); // One sibling for 2 leaves
     }
@@ -782,12 +709,13 @@ mod tests {
 
     #[test]
     fn test_kat_vectors() {
+        let builder = MerkleTreeBuilder::new(HashId::Message);
         for (expected_root_hex, leaf_hashes_hex) in get_kat_tests() {
             // Decode leaf data (treat hex strings as raw data to be hashed)
             let leaves: Vec<Vec<u8>> = leaf_hashes_hex.iter().map(|&hex| hex_decode(hex)).collect();
 
             // Build tree (will hash the leaves)
-            let tree = build(&leaves).unwrap();
+            let tree = builder.build(&leaves).unwrap();
 
             // Get root and compare
             let actual_root = tree.root();
