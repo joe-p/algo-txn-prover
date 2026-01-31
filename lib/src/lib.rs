@@ -1,4 +1,4 @@
-use algod_client::models::SignedTxnInBlock;
+use algod_client::models::{Block, SignedTxnInBlock};
 use algokit_transact::{AlgorandMsgpack, Transaction};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
@@ -349,16 +349,46 @@ pub struct TxnMerkleElem {
 }
 
 impl TxnMerkleElem {
+    pub fn from_block(block: &Block) -> Vec<Self> {
+        block
+            .transactions
+            .clone()
+            .unwrap_or_default()
+            .iter()
+            .map(|stib| {
+                let mut txn = stib.signed_transaction.transaction.clone();
+
+                if stib.has_genesis_id == Some(true) {
+                    txn.header_mut().genesis_id = block.genesis_id.clone()
+                }
+
+                // Modern protocols (RequireGenesisHash=true) always have genesis_hash set,
+                // and HasGenesisHash is not used. For older protocols, HasGenesisHash indicates
+                // whether the genesis_hash should be restored.
+                // Since testnet/mainnet use modern protocols, we always set genesis_hash.
+                if let Some(gh) = &block.genesis_hash {
+                    txn.header_mut().genesis_hash = gh.clone().try_into().ok()
+                }
+
+                TxnMerkleElem {
+                    txn,
+                    stib: stib.clone(),
+                }
+            })
+            .collect()
+    }
+
     /// Creates a raw leaf by concatenating transaction ID and STIB hash
     pub fn raw_leaf(&self) -> Vec<u8> {
-        let encoded_txn = self.txn.encode_raw().expect("failed to encode transaction");
+        let encoded_txn = self.txn.encode().expect("failed to encode transaction");
         let txn_id = sha256_hash(&encoded_txn);
 
         let encoded_stib = self
             .stib
             .encode_raw()
             .expect("failed to encode SignedTxnInBlock transaction");
-        let stib_hash = sha256_hash(&encoded_stib);
+        // Add "STIB" prefix before hashing (protocol.SignedTxnInBlock)
+        let stib_hash = sha256_hash_with_prefix_bytes(b"STIB", &encoded_stib);
         txn_merkle_to_raw(&txn_id, &stib_hash)
     }
 
@@ -391,39 +421,63 @@ fn txn_merkle_to_raw(txn_id: &[u8], stib_hash: &[u8]) -> Vec<u8> {
 ///
 /// This method constructs transaction merkle elements that combine both the
 /// transaction ID and the SignedTxnInBlock hash for each transaction.
-pub fn txn_merkle_tree(stibs: &[SignedTxnInBlock]) -> Result<Tree, MerkleError> {
-    let leaves: Vec<Vec<u8>> = stibs
+pub fn txn_merkle_tree(block: &Block) -> Result<Tree, MerkleError> {
+    let leaves = TxnMerkleElem::from_block(block)
         .iter()
-        .map(|stib| {
-            let elem = TxnMerkleElem {
-                txn: stib.signed_transaction.transaction.clone(),
-                stib: stib.clone(),
-            };
-            elem.hash()
-        })
-        .collect();
-
+        .map(|elem| elem.hash())
+        .collect::<Vec<Vec<u8>>>();
     MerkleTreeBuilder::new(HashId::TxnMerkleLeaf).build_from_prehashed(&leaves)
 }
 
 /// TxnMerkleTreeVectorCommitment returns a cryptographic commitment to the transactions in the
 /// block, along with their ApplyData, as a Merkle tree vector commitment, using SHA-256.
-pub fn txn_merkle_tree_vector_commitment(stibs: &[SignedTxnInBlock]) -> Result<Tree, MerkleError> {
-    let leaves: Vec<Vec<u8>> = stibs
-        .iter()
-        .map(|stib| {
-            let elem = TxnMerkleElem {
-                txn: stib.signed_transaction.transaction.clone(),
-                stib: stib.clone(),
-            };
-            elem.hash()
-        })
-        .collect();
+pub fn txn_merkle_tree_vector_commitment(block: &Block) -> Result<Tree, MerkleError> {
+    let elems = TxnMerkleElem::from_block(block);
+    let num_txns = elems.len();
+
+    // Bottom element hash for padding: SHA256("MB" || empty) - MerkleVectorCommitmentBottomLeaf
+    let bottom_hash = sha256_hash_with_prefix_bytes(b"MB", &[]);
+
+    // Special case: 0 or 1 elements - paddedLen is 1
+    // Go code: if arrayLen == 0 || arrayLen == 1 { pathLen: 1, paddedLen: 1 }
+    if num_txns <= 1 {
+        // For 0 elements: single bottom element leaf
+        // For 1 element: single transaction leaf
+        let leaf = if num_txns == 0 {
+            bottom_hash
+        } else {
+            elems[0].hash()
+        };
+        let builder = MerkleTreeBuilder::new(HashId::TxnMerkleLeaf);
+        let mut tree = builder.build_from_prehashed(&[leaf])?;
+        tree.is_vector_commitment = true;
+        tree.num_of_elements = num_txns as u64;
+        return Ok(tree);
+    }
+
+    // Calculate path length: bits.Len64(arrayLen - 1)
+    // For num_txns > 1, this gives the number of bits needed to represent (num_txns - 1)
+    let path_len: u8 = 64 - (num_txns as u64 - 1).leading_zeros() as u8;
+    let padded_len = 1usize << path_len;
+
+    // Create leaves array with bit-reversed positions
+    let mut leaves = vec![Vec::new(); padded_len];
+    for i in 0..padded_len {
+        // Convert tree position (MSB-indexed) to original index (LSB-indexed) using bit reversal
+        let original_idx = (i as u64).reverse_bits() >> (64 - path_len);
+
+        if (original_idx as usize) < num_txns {
+            leaves[i] = elems[original_idx as usize].hash();
+        } else {
+            // Padding element
+            leaves[i] = bottom_hash.clone();
+        }
+    }
 
     let builder = MerkleTreeBuilder::new(HashId::TxnMerkleLeaf);
     let mut tree = builder.build_from_prehashed(&leaves)?;
     tree.is_vector_commitment = true;
-    tree.num_of_elements = stibs.len() as u64;
+    tree.num_of_elements = num_txns as u64;
     Ok(tree)
 }
 
@@ -635,6 +689,14 @@ fn sha256_hash_with_prefix(hash_id: HashId, data: &[u8]) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
+// Helper function to compute SHA-256 hash with arbitrary prefix bytes
+fn sha256_hash_with_prefix_bytes(prefix: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(prefix);
+    hasher.update(data);
+    hasher.finalize().to_vec()
+}
+
 // Helper function to compute SHA-256 hash without domain separator
 fn sha256_hash(data: &[u8]) -> Vec<u8> {
     let mut hasher = Sha256::new();
@@ -787,13 +849,28 @@ mod tests {
 
         let status = algod.get_status().await.unwrap();
 
-        let block = algod.get_block(status.last_round, None).await.unwrap();
+        // Try to find a block with multiple transactions by looking back
+        let mut round = status.last_round;
+        let mut block;
+        loop {
+            let result = algod.get_block(round, None).await;
+            if let Ok(resp) = result {
+                block = resp.block;
+                let txns = block.transactions.clone().unwrap_or_default();
+                // Look for block with at least 2 transactions, or give up after 1000 blocks
+                if txns.len() >= 2 || round < status.last_round - 1000 {
+                    break;
+                }
+            }
+            round -= 1;
+            if round < status.last_round - 1000 {
+                panic!("Could not find suitable block within 1000 rounds");
+            }
+        }
 
-        let stibs = block.block.transactions.unwrap();
+        let expected_vector_commitment = block.clone().transactions_root_sha256.unwrap();
 
-        let expected_vector_commitment = block.block.transactions_root_sha256.unwrap();
-
-        let tree = txn_merkle_tree_vector_commitment(&stibs).unwrap();
+        let tree = txn_merkle_tree_vector_commitment(&block).unwrap();
         let actual_root = tree.root();
 
         assert_eq!(
