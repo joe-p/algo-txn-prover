@@ -281,10 +281,6 @@ impl MerkleVerifier {
         elems: &HashMap<u64, Vec<u8>>,
         proof: &Proof,
     ) -> Result<(), MerkleError> {
-        if proof.path.is_empty() && !elems.is_empty() {
-            return Err(MerkleError::ProofIsNil);
-        }
-
         let msb_indexed_elements = convert_indexes(elems, proof.tree_depth)?;
         self.verify(root, &msb_indexed_elements, proof)
     }
@@ -296,10 +292,6 @@ impl MerkleVerifier {
         elems: &HashMap<u64, Vec<u8>>,
         proof: &Proof,
     ) -> Result<(), MerkleError> {
-        if proof.path.is_empty() && !elems.is_empty() {
-            return Err(MerkleError::ProofIsNil);
-        }
-
         if elems.is_empty() {
             if !proof.path.is_empty() {
                 return Err(MerkleError::NonEmptyProofForEmptyElements);
