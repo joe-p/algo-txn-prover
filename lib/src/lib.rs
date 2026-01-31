@@ -780,4 +780,25 @@ mod tests {
             );
         }
     }
+
+    #[tokio::test]
+    async fn test_e2e_tree() {
+        let algod = algod_client::AlgodClient::testnet();
+
+        let status = algod.get_status().await.unwrap();
+
+        let block = algod.get_block(status.last_round, None).await.unwrap();
+
+        let stibs = block.block.transactions.unwrap();
+
+        let expected_vector_commitment = block.block.transactions_root_sha256.unwrap();
+
+        let tree = txn_merkle_tree_vector_commitment(&stibs).unwrap();
+        let actual_root = tree.root();
+
+        assert_eq!(
+            actual_root, expected_vector_commitment,
+            "Transaction Merkle tree root mismatch"
+        );
+    }
 }

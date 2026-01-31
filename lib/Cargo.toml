@@ -8,3 +8,6 @@ algod_client = { git = "https://github.com/algorandecosystem/algokit-core", bran
 algokit_transact = { git = "https://github.com/algorandecosystem/algokit-core", branch = "chore/reqwest_ver" }
 sha2 = "0.10"
 thiserror = "1.0"
+
+[dev-dependencies]
+tokio = { version = "1.49.0", features = ["macros"] }
