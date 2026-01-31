@@ -573,7 +573,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_e2e_1_tree() {
-        block_test(AlgodClient::localnet(), 1, 1).await;
+        block_test(AlgodClient::testnet(), 1, 1).await;
     }
 
     #[tokio::test]
