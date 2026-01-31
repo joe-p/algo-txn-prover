@@ -706,6 +706,8 @@ fn sha256_hash(data: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::usize;
+
     use super::*;
 
     #[test]
@@ -843,25 +845,23 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_e2e_tree() {
+    async fn block_test(min_txns: usize, max_txns: usize) {
         let algod = algod_client::AlgodClient::testnet();
-
         let status = algod.get_status().await.unwrap();
 
-        // Try to find a block with multiple transactions by looking back
         let mut round = status.last_round;
         let mut block;
         loop {
             let result = algod.get_block(round, None).await;
+
             if let Ok(resp) = result {
                 block = resp.block;
                 let txns = block.transactions.clone().unwrap_or_default();
-                // Look for block with at least 2 transactions, or give up after 1000 blocks
-                if txns.len() >= 2 || round < status.last_round - 1000 {
+                if txns.len() >= min_txns && txns.len() <= max_txns {
                     break;
                 }
             }
+
             round -= 1;
             if round < status.last_round - 1000 {
                 panic!("Could not find suitable block within 1000 rounds");
@@ -877,5 +877,20 @@ mod tests {
             actual_root, expected_vector_commitment,
             "Transaction Merkle tree root mismatch"
         );
+    }
+
+    #[tokio::test]
+    async fn test_e2e_0_tree() {
+        block_test(0, 0).await;
+    }
+
+    #[tokio::test]
+    async fn test_e2e_1_tree() {
+        block_test(1, 1).await;
+    }
+
+    #[tokio::test]
+    async fn test_e2e_many_tree() {
+        block_test(2, usize::MAX).await;
     }
 }
