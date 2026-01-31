@@ -429,6 +429,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algod_client::AlgodClient;
 
     #[test]
     fn test_empty_tree() {
@@ -529,8 +530,7 @@ mod tests {
         }
     }
 
-    async fn block_test(min_txns: usize, max_txns: usize) {
-        let algod = algod_client::AlgodClient::testnet();
+    async fn block_test(algod: AlgodClient, min_txns: usize, max_txns: usize) {
         let status = algod.get_status().await.unwrap();
 
         let mut round = status.last_round;
@@ -538,6 +538,7 @@ mod tests {
             if let Ok(resp) = algod.get_block(round, None).await {
                 let txn_count = resp.block.transactions.as_ref().map_or(0, |t| t.len());
                 if txn_count >= min_txns && txn_count <= max_txns {
+                    println!("Using block {} with {} txns", round, txn_count);
                     break resp.block;
                 }
             }
@@ -567,16 +568,16 @@ mod tests {
 
     #[tokio::test]
     async fn test_e2e_0_tree() {
-        block_test(0, 0).await;
+        block_test(AlgodClient::testnet(), 0, 0).await;
     }
 
     #[tokio::test]
     async fn test_e2e_1_tree() {
-        block_test(1, 1).await;
+        block_test(AlgodClient::localnet(), 1, 1).await;
     }
 
     #[tokio::test]
-    async fn test_e2e_many_tree() {
-        block_test(2, usize::MAX).await;
+    async fn test_e2e_3_tree() {
+        block_test(AlgodClient::mainnet(), 3, usize::MAX).await;
     }
 }
