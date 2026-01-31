@@ -93,7 +93,7 @@ dependencies = [
 [[package]]
 name = "algod_client"
 version = "0.0.1"
-source = "git+https://github.com/algorandecosystem/algokit-core?branch=chore%2Fdisable_default_client#fa313b531a948707da7443ae49bfe5dcfdd21e00"
+source = "git+https://github.com/algorandecosystem/algokit-core?branch=joe-p%2Fstaging#2a32ece1f1ca744631df78d10f73b03947dc0a6e"
 dependencies = [
  "algokit_http_client",
  "algokit_transact",
@@ -103,6 +103,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
+ "serde_path_to_error",
  "serde_repr",
  "serde_with",
  "snafu",
@@ -113,7 +114,7 @@ dependencies = [
 [[package]]
 name = "algokit_http_client"
 version = "0.1.0"
-source = "git+https://github.com/algorandecosystem/algokit-core?branch=chore%2Fdisable_default_client#fa313b531a948707da7443ae49bfe5dcfdd21e00"
+source = "git+https://github.com/algorandecosystem/algokit-core?branch=joe-p%2Fstaging#2a32ece1f1ca744631df78d10f73b03947dc0a6e"
 dependencies = [
  "async-trait",
  "reqwest",
@@ -125,7 +126,7 @@ dependencies = [
 [[package]]
 name = "algokit_transact"
 version = "0.1.0"
-source = "git+https://github.com/algorandecosystem/algokit-core?branch=chore%2Fdisable_default_client#fa313b531a948707da7443ae49bfe5dcfdd21e00"
+source = "git+https://github.com/algorandecosystem/algokit-core?branch=joe-p%2Fstaging#2a32ece1f1ca744631df78d10f73b03947dc0a6e"
 dependencies = [
  "base32",
  "base64",
@@ -136,6 +137,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
+ "serde_path_to_error",
  "serde_repr",
  "serde_with",
  "sha2",
@@ -1620,7 +1622,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33d852cb9b869c2a9b3df2f71a3074817f01e1844f839a144f5fcef059a4eb5d"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3630,7 +3632,7 @@ dependencies = [
  "once_cell",
  "socket2 0.5.9",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4078,7 +4080,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5283,7 +5285,7 @@ dependencies = [
  "getrandom 0.3.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

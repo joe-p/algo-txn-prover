@@ -8,8 +8,8 @@ resolver = "2"
 
 [workspace.dependencies]
 alloy-sol-types = "1.0"
-algod_client = { git = "https://github.com/algorandecosystem/algokit-core", branch = "chore/disable_default_client", default-features = false }
-algokit_transact = { git = "https://github.com/algorandecosystem/algokit-core", branch = "chore/disable_default_client" }
+algod_client = { git = "https://github.com/algorandecosystem/algokit-core", branch = "joe-p/staging", default-features = false }
+algokit_transact = { git = "https://github.com/algorandecosystem/algokit-core", branch = "joe-p/staging" }
 
 [patch.crates-io]
 sha2-v0-10-9 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-4.0.0" }
