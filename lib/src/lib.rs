@@ -1,6 +1,7 @@
+use algod_client::models::SignedTxnInBlock;
+use algokit_transact::{AlgorandMsgpack, Transaction};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
-
 // Constants
 const HASH_SIZE: usize = 32; // SHA-256 produces 32-byte hashes
 
@@ -20,38 +21,6 @@ impl HashId {
             HashId::MerkleArrayNode => b"MA",
             HashId::TxnMerkleLeaf => b"TL",
         }
-    }
-}
-
-/// Represents a block containing a collection of transactions.
-/// This is a placeholder type to be implemented properly later.
-pub struct Block {
-    pub transactions: Vec<Transaction>,
-}
-
-/// Represents a transaction with raw data.
-#[derive(Clone)]
-pub struct Transaction {
-    pub data: Vec<u8>,
-}
-
-impl Transaction {
-    /// Returns the SHA-256 transaction ID
-    pub fn id(&self) -> Vec<u8> {
-        sha256_hash(&self.data)
-    }
-}
-
-/// Represents a signed transaction in a block with apply data
-#[derive(Clone)]
-pub struct SignedTxnInBlock {
-    pub data: Vec<u8>,
-}
-
-impl SignedTxnInBlock {
-    /// Returns the SHA-256 hash of the signed transaction in block
-    pub fn hash(&self) -> Vec<u8> {
-        sha256_hash(&self.data)
     }
 }
 
@@ -382,7 +351,15 @@ pub struct TxnMerkleElem {
 impl TxnMerkleElem {
     /// Creates a raw leaf by concatenating transaction ID and STIB hash
     pub fn raw_leaf(&self) -> Vec<u8> {
-        txn_merkle_to_raw(&self.txn.id(), &self.stib.hash())
+        let encoded_txn = self.txn.encode_raw().expect("failed to encode transaction");
+        let txn_id = sha256_hash(&encoded_txn);
+
+        let encoded_stib = self
+            .stib
+            .encode_raw()
+            .expect("failed to encode SignedTxnInBlock transaction");
+        let stib_hash = sha256_hash(&encoded_stib);
+        txn_merkle_to_raw(&txn_id, &stib_hash)
     }
 
     /// Returns the hash representation with domain separator
@@ -409,66 +386,45 @@ fn txn_merkle_to_raw(txn_id: &[u8], stib_hash: &[u8]) -> Vec<u8> {
 }
 
 // Block methods
-impl Block {
-    /// TxnMerkleTree returns a cryptographic commitment to the transactions in the
-    /// block, along with their ApplyData, as a Merkle tree using SHA-256.
-    ///
-    /// This method constructs transaction merkle elements that combine both the
-    /// transaction ID and the SignedTxnInBlock hash for each transaction.
-    pub fn txn_merkle_tree(&self, stibs: &[SignedTxnInBlock]) -> Result<Tree, MerkleError> {
-        if self.transactions.len() != stibs.len() {
-            return Err(MerkleError::Generic(
-                "number of transactions must match number of SignedTxnInBlocks".to_string(),
-            ));
-        }
+/// TxnMerkleTree returns a cryptographic commitment to the transactions in the
+/// block, along with their ApplyData, as a Merkle tree using SHA-256.
+///
+/// This method constructs transaction merkle elements that combine both the
+/// transaction ID and the SignedTxnInBlock hash for each transaction.
+pub fn txn_merkle_tree(stibs: &[SignedTxnInBlock]) -> Result<Tree, MerkleError> {
+    let leaves: Vec<Vec<u8>> = stibs
+        .iter()
+        .map(|stib| {
+            let elem = TxnMerkleElem {
+                txn: stib.signed_transaction.transaction.clone(),
+                stib: stib.clone(),
+            };
+            elem.hash()
+        })
+        .collect();
 
-        let leaves: Vec<Vec<u8>> = self
-            .transactions
-            .iter()
-            .zip(stibs.iter())
-            .map(|(txn, stib)| {
-                let elem = TxnMerkleElem {
-                    txn: txn.clone(),
-                    stib: stib.clone(),
-                };
-                elem.hash()
-            })
-            .collect();
+    MerkleTreeBuilder::new(HashId::TxnMerkleLeaf).build_from_prehashed(&leaves)
+}
 
-        MerkleTreeBuilder::new(HashId::TxnMerkleLeaf).build_from_prehashed(&leaves)
-    }
+/// TxnMerkleTreeVectorCommitment returns a cryptographic commitment to the transactions in the
+/// block, along with their ApplyData, as a Merkle tree vector commitment, using SHA-256.
+pub fn txn_merkle_tree_vector_commitment(stibs: &[SignedTxnInBlock]) -> Result<Tree, MerkleError> {
+    let leaves: Vec<Vec<u8>> = stibs
+        .iter()
+        .map(|stib| {
+            let elem = TxnMerkleElem {
+                txn: stib.signed_transaction.transaction.clone(),
+                stib: stib.clone(),
+            };
+            elem.hash()
+        })
+        .collect();
 
-    /// TxnMerkleTreeVectorCommitment returns a cryptographic commitment to the transactions in the
-    /// block, along with their ApplyData, as a Merkle tree vector commitment, using SHA-256.
-    pub fn txn_merkle_tree_vector_commitment(
-        &self,
-        stibs: &[SignedTxnInBlock],
-    ) -> Result<Tree, MerkleError> {
-        if self.transactions.len() != stibs.len() {
-            return Err(MerkleError::Generic(
-                "number of transactions must match number of SignedTxnInBlocks".to_string(),
-            ));
-        }
-
-        let leaves: Vec<Vec<u8>> = self
-            .transactions
-            .iter()
-            .zip(stibs.iter())
-            .map(|(txn, stib)| {
-                let elem = TxnMerkleElem {
-                    txn: txn.clone(),
-                    stib: stib.clone(),
-                };
-                elem.hash()
-            })
-            .collect();
-
-        let builder = MerkleTreeBuilder::new(HashId::TxnMerkleLeaf);
-        let mut tree = builder.build_from_prehashed(&leaves)?;
-        tree.is_vector_commitment = true;
-        tree.num_of_elements = self.transactions.len() as u64;
-        Ok(tree)
-    }
+    let builder = MerkleTreeBuilder::new(HashId::TxnMerkleLeaf);
+    let mut tree = builder.build_from_prehashed(&leaves)?;
+    tree.is_vector_commitment = true;
+    tree.num_of_elements = stibs.len() as u64;
+    Ok(tree)
 }
 
 // Generate vector commitment elements by extending to power of 2
@@ -823,107 +779,5 @@ mod tests {
                 leaves.len()
             );
         }
-    }
-
-    #[test]
-    fn test_txn_merkle_tree() {
-        // Create some test transactions
-        let transactions = vec![
-            Transaction {
-                data: vec![1, 2, 3],
-            },
-            Transaction {
-                data: vec![4, 5, 6],
-            },
-            Transaction {
-                data: vec![7, 8, 9],
-            },
-        ];
-
-        // Create corresponding SignedTxnInBlocks
-        let stibs = vec![
-            SignedTxnInBlock {
-                data: vec![10, 11, 12],
-            },
-            SignedTxnInBlock {
-                data: vec![13, 14, 15],
-            },
-            SignedTxnInBlock {
-                data: vec![16, 17, 18],
-            },
-        ];
-
-        let block = Block { transactions };
-
-        // Test regular merkle tree
-        let tree = block.txn_merkle_tree(&stibs).unwrap();
-        assert_eq!(tree.num_of_elements, 3);
-        assert!(!tree.is_vector_commitment);
-        assert_eq!(tree.leaf_hash_id, HashId::TxnMerkleLeaf);
-        assert!(!tree.root().is_empty());
-
-        // Test vector commitment
-        let vc_tree = block.txn_merkle_tree_vector_commitment(&stibs).unwrap();
-        assert_eq!(vc_tree.num_of_elements, 3);
-        assert!(vc_tree.is_vector_commitment);
-        assert_eq!(vc_tree.leaf_hash_id, HashId::TxnMerkleLeaf);
-        assert!(!vc_tree.root().is_empty());
-
-        // Verify we can generate proofs
-        let proof = tree.prove(0).unwrap();
-        assert_eq!(proof.leaf_hash_id, HashId::TxnMerkleLeaf);
-    }
-
-    #[test]
-    fn test_txn_merkle_elem() {
-        let txn = Transaction {
-            data: vec![1, 2, 3],
-        };
-        let stib = SignedTxnInBlock {
-            data: vec![4, 5, 6],
-        };
-
-        let elem = TxnMerkleElem {
-            txn: txn.clone(),
-            stib: stib.clone(),
-        };
-
-        // Test raw leaf generation
-        let raw_leaf = elem.raw_leaf();
-        let expected_len = txn.id().len() + stib.hash().len();
-        assert_eq!(raw_leaf.len(), expected_len);
-
-        // Test hash representation includes domain separator
-        let hash_rep = elem.hash_representation();
-        assert!(hash_rep.starts_with(HashId::TxnMerkleLeaf.as_bytes()));
-
-        // Test hash generation
-        let hash = elem.hash();
-        assert_eq!(hash.len(), HASH_SIZE);
-    }
-
-    #[test]
-    fn test_txn_merkle_mismatched_lengths() {
-        let transactions = vec![Transaction {
-            data: vec![1, 2, 3],
-        }];
-        let stibs = vec![
-            SignedTxnInBlock {
-                data: vec![4, 5, 6],
-            },
-            SignedTxnInBlock {
-                data: vec![7, 8, 9],
-            },
-        ];
-
-        let block = Block { transactions };
-
-        // Should error due to mismatched lengths
-        let result = block.txn_merkle_tree(&stibs);
-        assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("must match number"));
     }
 }

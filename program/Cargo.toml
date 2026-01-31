@@ -6,6 +6,6 @@ edition = "2021"
 [dependencies]
 alloy-sol-types = { workspace = true }
 sp1-zkvm = "5.0.8"
-fibonacci-lib = { path = "../lib" }
+algo-txn-prover-lib = { path = "../lib" }
 sha2 = "0.10.9"
 

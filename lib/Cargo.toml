@@ -1,9 +1,10 @@
 [package]
-name = "fibonacci-lib"
+name = "algo-txn-prover-lib"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-alloy-sol-types = { workspace = true }
+algod_client = { git = "https://github.com/algorandecosystem/algokit-core", branch = "chore/reqwest_ver" }
+algokit_transact = { git = "https://github.com/algorandecosystem/algokit-core", branch = "chore/reqwest_ver" }
 sha2 = "0.10"
 thiserror = "1.0"
