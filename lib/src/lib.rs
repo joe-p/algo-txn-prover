@@ -2,8 +2,21 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 // Domain separators for Algorand Merkle tree (from protocol/hash.go)
-const HASH_ID_MESSAGE: &[u8] = b"MX"; // For leaves
-const HASH_ID_MERKLE_ARRAY_NODE: &[u8] = b"MA"; // For internal nodes
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashId {
+    Message,         // For leaves
+    MerkleArrayNode, // For internal nodes
+}
+
+impl HashId {
+    /// Returns the domain separator bytes for this hash ID
+    pub fn as_bytes(&self) -> &'static [u8] {
+        match self {
+            HashId::Message => b"MX",
+            HashId::MerkleArrayNode => b"MA",
+        }
+    }
+}
 
 // Placeholder types - to be implemented properly later
 pub struct Block {
@@ -152,7 +165,7 @@ impl Tree {
             // If i+1 >= n, the right side remains zeros (implicit zero for missing nodes)
 
             // Hash with domain separator "MA" (protocol.MerkleArrayNode)
-            new_layer.push(sha256_hash_with_prefix(HASH_ID_MERKLE_ARRAY_NODE, &buf));
+            new_layer.push(sha256_hash_with_prefix(HashId::MerkleArrayNode, &buf));
         }
 
         self.levels.push(new_layer);
@@ -207,7 +220,7 @@ pub fn build(elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
     // Hash leaves with domain separator "MX" (protocol.Message)
     let leaves: Layer = elements
         .iter()
-        .map(|e| sha256_hash_with_prefix(HASH_ID_MESSAGE, e))
+        .map(|e| sha256_hash_with_prefix(HashId::Message, e))
         .collect();
 
     let mut tree = Tree {
@@ -354,7 +367,7 @@ fn verify_partial_layer_up(
         // Hash with domain separator "MA"
         new_pl.push(LayerItem {
             pos: item.pos / 2,
-            hash: sha256_hash_with_prefix(HASH_ID_MERKLE_ARRAY_NODE, &buf),
+            hash: sha256_hash_with_prefix(HashId::MerkleArrayNode, &buf),
         });
 
         i += 1;
@@ -379,7 +392,7 @@ fn hash_leaves(
             )));
         }
         // Hash leaves with domain separator "MX"
-        hashed_leaves.insert(i, sha256_hash_with_prefix(HASH_ID_MESSAGE, data));
+        hashed_leaves.insert(i, sha256_hash_with_prefix(HashId::Message, data));
     }
 
     Ok(hashed_leaves)
@@ -496,7 +509,7 @@ fn partial_layer_up(
         // Hash with domain separator "MA"
         new_pl.push(LayerItem {
             pos: item.pos / 2,
-            hash: sha256_hash_with_prefix(HASH_ID_MERKLE_ARRAY_NODE, &buf),
+            hash: sha256_hash_with_prefix(HashId::MerkleArrayNode, &buf),
         });
 
         i += 1;
@@ -505,10 +518,10 @@ fn partial_layer_up(
     Ok(new_pl)
 }
 
-// Helper function to compute SHA-256 hash with optional domain separator
-fn sha256_hash_with_prefix(prefix: &[u8], data: &[u8]) -> Vec<u8> {
+// Helper function to compute SHA-256 hash with domain separator
+fn sha256_hash_with_prefix(hash_id: HashId, data: &[u8]) -> Vec<u8> {
     let mut hasher = Sha256::new();
-    hasher.update(prefix);
+    hasher.update(hash_id.as_bytes());
     hasher.update(data);
     hasher.finalize().to_vec()
 }
