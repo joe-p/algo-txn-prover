@@ -26,6 +26,8 @@ hex = "0.4.3"
 alloy-sol-types = { workspace = true }
 algo-txn-prover-lib = { path = "../lib" }
 dotenv = "0.15.0"
+algod_client = { workspace = true }
+tokio = "1.49.0"
 
 [build-dependencies]
 sp1-build = "5.0.8"

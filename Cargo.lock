@@ -1686,6 +1686,8 @@ name = "fibonacci-program"
 version = "0.1.0"
 dependencies = [
  "algo-txn-prover-lib",
+ "algod_client",
+ "algokit_transact",
  "alloy-sol-types",
  "sha2",
  "sp1-zkvm",
@@ -1696,6 +1698,7 @@ name = "fibonacci-script"
 version = "0.1.0"
 dependencies = [
  "algo-txn-prover-lib",
+ "algod_client",
  "alloy-sol-types",
  "clap",
  "dotenv",
@@ -1704,6 +1707,7 @@ dependencies = [
  "serde_json",
  "sp1-build",
  "sp1-sdk",
+ "tokio",
  "tracing",
 ]
 

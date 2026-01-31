@@ -10,9 +10,8 @@
 //! RUST_LOG=info cargo run --release -- --prove
 //! ```
 
-use alloy_sol_types::SolType;
+use algod_client::models::Block;
 use clap::Parser;
-use fibonacci_lib::PublicValuesStruct;
 use sp1_sdk::{include_elf, ProverClient, SP1Stdin};
 
 /// The ELF (executable and linkable format) file for the Succinct RISC-V zkVM.
@@ -27,9 +26,25 @@ struct Args {
 
     #[arg(long)]
     prove: bool,
+}
 
-    #[arg(long, default_value = "20")]
-    n: u32,
+async fn get_block(min_txns: usize, max_txns: usize) -> Block {
+    let algod = algod_client::AlgodClient::testnet();
+    let status = algod.get_status().await.unwrap();
+
+    let mut round = status.last_round;
+    loop {
+        if let Ok(resp) = algod.get_block(round, None).await {
+            let txn_count = resp.block.transactions.as_ref().map_or(0, |t| t.len());
+            if txn_count >= min_txns && txn_count <= max_txns {
+                return resp.block;
+            }
+        }
+        round -= 1;
+        if round < status.last_round - 1000 {
+            panic!("Could not find suitable block within 1000 rounds");
+        }
+    }
 }
 
 fn main() {
@@ -45,31 +60,43 @@ fn main() {
         std::process::exit(1);
     }
 
+    let rt = tokio::runtime::Runtime::new().unwrap();
+
+    let block = rt.block_on(get_block(2, usize::MAX));
+
     // Setup the prover client.
     let client = ProverClient::from_env();
 
     // Setup the inputs.
-    let mut stdin = SP1Stdin::new();
-    stdin.write(&args.n);
+    // let block = sp1_zkvm::io::read::<Block>();
+    //
+    // let txn_idx = sp1_zkvm::io::read::<u64>();
+    // let sender = sp1_zkvm::io::read::<[u8; 32]>();
 
-    println!("n: {}", args.n);
+    let sender_input = block.transactions.as_ref().unwrap()[1]
+        .signed_transaction
+        .transaction
+        .header()
+        .sender
+        .0;
+    let mut stdin = SP1Stdin::new();
+    stdin.write(&block);
+    stdin.write(&(1u64)); // txn_idx
+    stdin.write(&sender_input); // sender
+
+    println!("Block round: {:?}", block.round);
 
     if args.execute {
         // Execute the program
-        let (output, report) = client.execute(FIBONACCI_ELF, &stdin).run().unwrap();
+        let (mut output, report) = client.execute(FIBONACCI_ELF, &stdin).run().unwrap();
         println!("Program executed successfully.");
 
         // Read the output.
-        let decoded = PublicValuesStruct::abi_decode(output.as_slice()).unwrap();
-        let PublicValuesStruct { n, a, b } = decoded;
-        println!("n: {}", n);
-        println!("a: {}", a);
-        println!("b: {}", b);
+        let root: [u8; 32] = output.read();
+        println!("Committed root: {:x?}", root);
 
-        let (expected_a, expected_b) = fibonacci_lib::fibonacci(n);
-        assert_eq!(a, expected_a);
-        assert_eq!(b, expected_b);
-        println!("Values are correct!");
+        let sender: [u8; 32] = output.read();
+        println!("Committed sender: {:x?}", sender);
 
         // Record the number of cycles executed.
         println!("Number of cycles: {}", report.total_instruction_count());
