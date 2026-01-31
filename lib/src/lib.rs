@@ -877,6 +877,33 @@ mod tests {
             actual_root, expected_vector_commitment,
             "Transaction Merkle tree root mismatch"
         );
+
+        // Test proof verification for each transaction in the block
+        let txns = block.transactions.clone().unwrap_or_default();
+        let txn_merkle_elems = TxnMerkleElem::from_block(&block);
+
+        for (idx, stib) in txns.iter().enumerate() {
+            // Generate proof for this transaction
+            let proof = tree.prove(idx as u64).unwrap();
+
+            // Get the raw leaf for this transaction
+            let raw_leaf = txn_merkle_elems[idx].raw_leaf();
+
+            // Create the element map for verification
+            let mut elems = HashMap::new();
+            elems.insert(idx as u64, raw_leaf);
+
+            // Verify the proof
+            let result = verify_vector_commitment(&actual_root, &elems, &proof);
+
+            assert!(
+                result.is_ok(),
+                "Proof verification failed for transaction {} in block {}: {:?}",
+                idx,
+                round,
+                result.err()
+            );
+        }
     }
 
     #[tokio::test]
