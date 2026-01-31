@@ -1,6 +1,10 @@
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+// Domain separators for Algorand Merkle tree (from protocol/hash.go)
+const HASH_ID_MESSAGE: &[u8] = b"MX"; // For leaves
+const HASH_ID_MERKLE_ARRAY_NODE: &[u8] = b"MA"; // For internal nodes
+
 // Placeholder types - to be implemented properly later
 pub struct Block {
     pub transactions: Vec<Transaction>,
@@ -134,10 +138,21 @@ impl Tree {
 
         for i in (0..n).step_by(2) {
             let left = &l[i];
-            let right = if i + 1 < n { &l[i + 1] } else { &l[i] };
 
-            let combined = [left.as_slice(), right.as_slice()].concat();
-            new_layer.push(sha256_hash(&combined));
+            // Create buffer of 2*hash_size bytes (64 bytes for SHA256)
+            // and copy left and right hashes
+            let mut buf = vec![0u8; 64];
+            buf[..left.len()].copy_from_slice(left);
+
+            // If there's a right sibling, copy it; otherwise leave as zeros
+            if i + 1 < n {
+                let right = &l[i + 1];
+                buf[32..32 + right.len()].copy_from_slice(right);
+            }
+            // If i+1 >= n, the right side remains zeros (implicit zero for missing nodes)
+
+            // Hash with domain separator "MA" (protocol.MerkleArrayNode)
+            new_layer.push(sha256_hash_with_prefix(HASH_ID_MERKLE_ARRAY_NODE, &buf));
         }
 
         self.levels.push(new_layer);
@@ -189,7 +204,11 @@ pub fn build_vector_commitment_tree(elements: &[Vec<u8>]) -> Result<Tree, Merkle
 /// Build constructs a Merkle tree given an array of byte vectors.
 pub fn build(elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
     let arraylen = elements.len();
-    let leaves: Layer = elements.iter().map(|e| sha256_hash(e)).collect();
+    // Hash leaves with domain separator "MX" (protocol.Message)
+    let leaves: Layer = elements
+        .iter()
+        .map(|e| sha256_hash_with_prefix(HASH_ID_MESSAGE, e))
+        .collect();
 
     let mut tree = Tree {
         levels: Vec::new(),
@@ -198,6 +217,21 @@ pub fn build(elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
     };
 
     tree.build_layers(leaves);
+    Ok(tree)
+}
+
+/// BuildFromPrehashed constructs a Merkle tree from pre-hashed leaves.
+/// This is useful for testing with KAT (Known Answer Test) vectors.
+pub fn build_from_prehashed(leaves: &[Vec<u8>]) -> Result<Tree, MerkleError> {
+    let arraylen = leaves.len();
+
+    let mut tree = Tree {
+        levels: Vec::new(),
+        num_of_elements: arraylen as u64,
+        is_vector_commitment: false,
+    };
+
+    tree.build_layers(leaves.to_vec());
     Ok(tree)
 }
 
@@ -312,11 +346,15 @@ fn verify_partial_layer_up(
             (&sibling_hash, &item.hash)
         };
 
-        let combined = [left.as_slice(), right.as_slice()].concat();
+        // Create buffer of 2*hash_size bytes (64 bytes for SHA256)
+        let mut buf = vec![0u8; 64];
+        buf[..left.len()].copy_from_slice(left);
+        buf[32..32 + right.len()].copy_from_slice(right);
 
+        // Hash with domain separator "MA"
         new_pl.push(LayerItem {
             pos: item.pos / 2,
-            hash: sha256_hash(&combined),
+            hash: sha256_hash_with_prefix(HASH_ID_MERKLE_ARRAY_NODE, &buf),
         });
 
         i += 1;
@@ -340,7 +378,8 @@ fn hash_leaves(
                 MerkleError::PosOutOfBound
             )));
         }
-        hashed_leaves.insert(i, sha256_hash(data));
+        // Hash leaves with domain separator "MX"
+        hashed_leaves.insert(i, sha256_hash_with_prefix(HASH_ID_MESSAGE, data));
     }
 
     Ok(hashed_leaves)
@@ -449,11 +488,15 @@ fn partial_layer_up(
             (&sibling_hash, &item.hash)
         };
 
-        let combined = [left.as_slice(), right.as_slice()].concat();
+        // Create buffer of 2*hash_size bytes (64 bytes for SHA256)
+        let mut buf = vec![0u8; 64];
+        buf[..left.len()].copy_from_slice(left);
+        buf[32..32 + right.len()].copy_from_slice(right);
 
+        // Hash with domain separator "MA"
         new_pl.push(LayerItem {
             pos: item.pos / 2,
-            hash: sha256_hash(&combined),
+            hash: sha256_hash_with_prefix(HASH_ID_MERKLE_ARRAY_NODE, &buf),
         });
 
         i += 1;
@@ -462,9 +505,10 @@ fn partial_layer_up(
     Ok(new_pl)
 }
 
-// Helper function to compute SHA-256 hash
-fn sha256_hash(data: &[u8]) -> Vec<u8> {
+// Helper function to compute SHA-256 hash with optional domain separator
+fn sha256_hash_with_prefix(prefix: &[u8], data: &[u8]) -> Vec<u8> {
     let mut hasher = Sha256::new();
+    hasher.update(prefix);
     hasher.update(data);
     hasher.finalize().to_vec()
 }
@@ -573,5 +617,81 @@ mod tests {
         let tree = block.txn_merkle_tree().unwrap();
         let proof = tree.prove(0).unwrap();
         assert_eq!(proof.path.len(), 1); // One sibling for 2 leaves
+    }
+
+    // Helper function to decode hex string to bytes
+    fn hex_decode(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    // KAT (Known Answer Test) vectors for SHA256 Merkle tree
+    // Each element contains: (expected_root_hex, leaf_hashes_hex)
+    // https://github.com/algorand/go-algorand/blob/master/crypto/merklearray/merkle_test.go#L594-L594
+    fn get_kat_tests() -> Vec<(&'static str, Vec<&'static str>)> {
+        vec![
+            (
+                "5a7fb9d3fb8976d942feac36d762b8d0530476c022c297582123eca18ad8c7b8",
+                vec!["d43c6748520a76f81fb8250aa9e1a656f073fff1e551562fad43e9fffb1ab88b"],
+            ),
+            (
+                "c9bc24bd5fc8961a8721458fd93044871c9009fe4c66b9614744dd6e9216d93f",
+                vec![
+                    "27a9011335fc96dc095f348a6c9347d3c7cdd56c57c650297d87df95d13f770b",
+                    "5878453e4d5bce024b4ee07f6c57186868f3410348f5a7d601c0d9ce1efed239",
+                ],
+            ),
+            (
+                "ad1828b8460ec541fdbeee2eb4f9d37cfad9da54c0c3a98b1eb20d24de9af6ce",
+                vec![
+                    "44b5606ae49d81bc7f3451c4ff803998a8fe0057e22d6367080e5a155b661008",
+                    "70ce7df8bda42920f5e75ae788ee7b9809826a92701a4e0e490138380ea60f44",
+                    "77b439e99f764a1f6749e669b1361fe3bb5ce41beac4b5cd55fe51aa9efe3c67",
+                ],
+            ),
+            (
+                "d78b0c411d1360bd6d49c755a60f9ada519942911411269637287bd0b5c19bab",
+                vec![
+                    "faae213dd72151728a24c36f9aa3e07efbe326c058f85f6822c1dc2175e09d99",
+                    "29e90fcc4b1c9513bc155c018db796d07e97c7a5009bd7a5eed4281e93de9413",
+                    "f93c340847344999651c1bd71949cb974c7cad7bd421ccc677670f686ae520cc",
+                    "76a8ebfe26a3353c2702937191dd766215689e5a07bda60fffd48ecfc22084d4",
+                ],
+            ),
+            (
+                "f8744f4648d1974c38fca858873006126d93f1a150f0eb7da1072fef83e66341",
+                vec![
+                    "fc2d600b2e43457221e35fcf4275221f66d6ce250b8696879d7ce7a4974f975d",
+                    "a3fa0c2e13151fd3c3d002a5450819ae7150a1172decad45e2aa93056ab245b6",
+                    "eb0e437994a16b1c3b8dfee99b6e8630c7bbb12f88759eb774b4e3935c551106",
+                    "3a44dce2fba3f26f0e0ae2c47483e8cb1d815f9d9981f030edc380d4efac4f57",
+                    "52c4079055e96c3ef3114ca93188410e8a8a08aa7e53dfb2bb18c301756faf9e",
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn test_kat_vectors() {
+        for (expected_root_hex, leaf_hashes_hex) in get_kat_tests() {
+            // Decode leaf data (treat hex strings as raw data to be hashed)
+            let leaves: Vec<Vec<u8>> = leaf_hashes_hex.iter().map(|&hex| hex_decode(hex)).collect();
+
+            // Build tree (will hash the leaves)
+            let tree = build(&leaves).unwrap();
+
+            // Get root and compare
+            let actual_root = tree.root();
+            let expected_root = hex_decode(expected_root_hex);
+
+            assert_eq!(
+                actual_root,
+                expected_root,
+                "Root mismatch for {} leaves",
+                leaves.len()
+            );
+        }
     }
 }
