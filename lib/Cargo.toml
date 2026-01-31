@@ -5,3 +5,5 @@ edition = "2021"
 
 [dependencies]
 alloy-sol-types = { workspace = true }
+sha2 = "0.10"
+thiserror = "1.0"
