@@ -64,6 +64,74 @@ pub struct Tree {
     pub levels: Vec<Layer>,
     pub num_of_elements: u64,
     pub is_vector_commitment: bool,
+    pub leaf_hash_id: HashId,
+}
+
+// MerkleTreeBuilder is used to construct Merkle trees with a specific leaf hash ID
+pub struct MerkleTreeBuilder {
+    leaf_hash_id: HashId,
+}
+
+impl MerkleTreeBuilder {
+    /// Creates a new MerkleTreeBuilder with the specified HashId for leaves
+    pub fn new(leaf_hash_id: HashId) -> Self {
+        Self { leaf_hash_id }
+    }
+
+    /// Creates a builder with Message (MX) as the leaf hash ID (default for Algorand)
+    pub fn with_message_hash() -> Self {
+        Self::new(HashId::Message)
+    }
+
+    /// Builds a Merkle tree from the given elements
+    pub fn build(&self, elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
+        let arraylen = elements.len();
+        // Hash leaves with the configured domain separator
+        let leaves: Layer = elements
+            .iter()
+            .map(|e| sha256_hash_with_prefix(self.leaf_hash_id, e))
+            .collect();
+
+        let mut tree = Tree {
+            levels: Vec::new(),
+            num_of_elements: arraylen as u64,
+            is_vector_commitment: false,
+            leaf_hash_id: self.leaf_hash_id,
+        };
+
+        tree.build_layers(leaves);
+        Ok(tree)
+    }
+
+    /// Builds a Merkle tree from pre-hashed leaves
+    pub fn build_from_prehashed(&self, leaves: &[Vec<u8>]) -> Result<Tree, MerkleError> {
+        let arraylen = leaves.len();
+
+        let mut tree = Tree {
+            levels: Vec::new(),
+            num_of_elements: arraylen as u64,
+            is_vector_commitment: false,
+            leaf_hash_id: self.leaf_hash_id,
+        };
+
+        tree.build_layers(leaves.to_vec());
+        Ok(tree)
+    }
+
+    /// Builds a vector commitment tree from the given elements
+    pub fn build_vector_commitment(&self, elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
+        let vc_elements = generate_vector_commitment_elements(elements);
+        let mut t = self.build(&vc_elements)?;
+        t.is_vector_commitment = true;
+        t.num_of_elements = elements.len() as u64;
+        Ok(t)
+    }
+}
+
+impl Default for MerkleTreeBuilder {
+    fn default() -> Self {
+        Self::with_message_hash()
+    }
 }
 
 impl Tree {
@@ -131,6 +199,7 @@ impl Tree {
         Ok(Proof {
             path,
             tree_depth: (self.levels.len() - 1) as u8,
+            leaf_hash_id: self.leaf_hash_id,
         })
     }
 
@@ -183,6 +252,91 @@ struct LayerItem {
 pub struct Proof {
     pub path: Vec<Vec<u8>>,
     pub tree_depth: u8,
+    pub leaf_hash_id: HashId,
+}
+
+// MerkleVerifier is used to verify Merkle proofs with a specific leaf hash ID
+pub struct MerkleVerifier {
+    leaf_hash_id: HashId,
+}
+
+impl MerkleVerifier {
+    /// Creates a new MerkleVerifier with the specified HashId for leaves
+    pub fn new(leaf_hash_id: HashId) -> Self {
+        Self { leaf_hash_id }
+    }
+
+    /// Creates a verifier with Message (MX) as the leaf hash ID (default for Algorand)
+    pub fn with_message_hash() -> Self {
+        Self::new(HashId::Message)
+    }
+
+    /// Verifies a vector commitment proof
+    pub fn verify_vector_commitment(
+        &self,
+        root: &[u8],
+        elems: &HashMap<u64, Vec<u8>>,
+        proof: &Proof,
+    ) -> Result<(), MerkleError> {
+        if proof.path.is_empty() && !elems.is_empty() {
+            return Err(MerkleError::ProofIsNil);
+        }
+
+        let msb_indexed_elements = convert_indexes(elems, proof.tree_depth)?;
+        self.verify(root, &msb_indexed_elements, proof)
+    }
+
+    /// Verifies a Merkle proof
+    pub fn verify(
+        &self,
+        root: &[u8],
+        elems: &HashMap<u64, Vec<u8>>,
+        proof: &Proof,
+    ) -> Result<(), MerkleError> {
+        if proof.path.is_empty() && !elems.is_empty() {
+            return Err(MerkleError::ProofIsNil);
+        }
+
+        if elems.is_empty() {
+            if !proof.path.is_empty() {
+                return Err(MerkleError::NonEmptyProofForEmptyElements);
+            }
+            return Ok(());
+        }
+
+        let hashed_leaves = self.hash_leaves(elems, proof.tree_depth)?;
+        let pl = build_first_partial_layer(&hashed_leaves);
+        verify_path(root, proof, &pl)
+    }
+
+    fn hash_leaves(
+        &self,
+        elems: &HashMap<u64, Vec<u8>>,
+        tree_depth: u8,
+    ) -> Result<HashMap<u64, Vec<u8>>, MerkleError> {
+        let mut hashed_leaves = HashMap::with_capacity(elems.len());
+
+        for (&i, data) in elems.iter() {
+            if i >= (1u64 << tree_depth) {
+                return Err(MerkleError::Generic(format!(
+                    "pos {} >= 2^treeDepth {}: {}",
+                    i,
+                    1u64 << tree_depth,
+                    MerkleError::PosOutOfBound
+                )));
+            }
+            // Hash leaves with the configured domain separator
+            hashed_leaves.insert(i, sha256_hash_with_prefix(self.leaf_hash_id, data));
+        }
+
+        Ok(hashed_leaves)
+    }
+}
+
+impl Default for MerkleVerifier {
+    fn default() -> Self {
+        Self::with_message_hash()
+    }
 }
 
 // Block methods
@@ -194,58 +348,34 @@ impl Block {
     /// TxnMerkleTree returns a cryptographic commitment to the transactions in the
     /// block, along with their ApplyData, as a Merkle tree using SHA-256.
     pub fn txn_merkle_tree(&self) -> Result<Tree, MerkleError> {
-        build(&self.serialize_transactions())
+        MerkleTreeBuilder::with_message_hash().build(&self.serialize_transactions())
     }
 
     /// TxnMerkleTreeVectorCommitment returns a cryptographic commitment to the transactions in the
     /// block, along with their ApplyData, as a Merkle tree vector commitment, using SHA-256.
     pub fn txn_merkle_tree_vector_commitment(&self) -> Result<Tree, MerkleError> {
-        build_vector_commitment_tree(&self.serialize_transactions())
+        MerkleTreeBuilder::with_message_hash()
+            .build_vector_commitment(&self.serialize_transactions())
     }
 }
 
 /// BuildVectorCommitmentTree constructs a Merkle tree given an array.
 /// The tree returned from this function can function as a vector commitment which has position binding property.
+/// Uses HashId::Message (MX) for leaves by default.
 pub fn build_vector_commitment_tree(elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
-    let vc_elements = generate_vector_commitment_elements(elements);
-    let mut t = build(&vc_elements)?;
-    t.is_vector_commitment = true;
-    t.num_of_elements = elements.len() as u64;
-    Ok(t)
+    MerkleTreeBuilder::with_message_hash().build_vector_commitment(elements)
 }
 
 /// Build constructs a Merkle tree given an array of byte vectors.
+/// Uses HashId::Message (MX) for leaves by default.
 pub fn build(elements: &[Vec<u8>]) -> Result<Tree, MerkleError> {
-    let arraylen = elements.len();
-    // Hash leaves with domain separator "MX" (protocol.Message)
-    let leaves: Layer = elements
-        .iter()
-        .map(|e| sha256_hash_with_prefix(HashId::Message, e))
-        .collect();
-
-    let mut tree = Tree {
-        levels: Vec::new(),
-        num_of_elements: arraylen as u64,
-        is_vector_commitment: false,
-    };
-
-    tree.build_layers(leaves);
-    Ok(tree)
+    MerkleTreeBuilder::with_message_hash().build(elements)
 }
 
 /// BuildFromPrehashed constructs a Merkle tree from pre-hashed leaves.
 /// This is useful for testing with KAT (Known Answer Test) vectors.
 pub fn build_from_prehashed(leaves: &[Vec<u8>]) -> Result<Tree, MerkleError> {
-    let arraylen = leaves.len();
-
-    let mut tree = Tree {
-        levels: Vec::new(),
-        num_of_elements: arraylen as u64,
-        is_vector_commitment: false,
-    };
-
-    tree.build_layers(leaves.to_vec());
-    Ok(tree)
+    MerkleTreeBuilder::with_message_hash().build_from_prehashed(leaves)
 }
 
 // Generate vector commitment elements by extending to power of 2
@@ -273,40 +403,26 @@ fn generate_vector_commitment_elements(elements: &[Vec<u8>]) -> Vec<Vec<u8>> {
 }
 
 /// VerifyVectorCommitment verifies a vector commitment proof against a given root.
+/// Uses the leaf_hash_id from the proof.
 pub fn verify_vector_commitment(
     root: &[u8],
     elems: &HashMap<u64, Vec<u8>>,
     proof: &Proof,
 ) -> Result<(), MerkleError> {
-    if proof.path.is_empty() && !elems.is_empty() {
-        return Err(MerkleError::ProofIsNil);
-    }
-
-    let msb_indexed_elements = convert_indexes(elems, proof.tree_depth)?;
-    verify(root, &msb_indexed_elements, proof)
+    let verifier = MerkleVerifier::new(proof.leaf_hash_id);
+    verifier.verify_vector_commitment(root, elems, proof)
 }
 
 /// Verify ensures that the positions in elems correspond to the respective hashes
 /// in a tree with the given root hash.
+/// Uses the leaf_hash_id from the proof.
 pub fn verify(
     root: &[u8],
     elems: &HashMap<u64, Vec<u8>>,
     proof: &Proof,
 ) -> Result<(), MerkleError> {
-    if proof.path.is_empty() && !elems.is_empty() {
-        return Err(MerkleError::ProofIsNil);
-    }
-
-    if elems.is_empty() {
-        if !proof.path.is_empty() {
-            return Err(MerkleError::NonEmptyProofForEmptyElements);
-        }
-        return Ok(());
-    }
-
-    let hashed_leaves = hash_leaves(elems, proof.tree_depth)?;
-    let pl = build_first_partial_layer(&hashed_leaves);
-    verify_path(root, proof, &pl)
+    let verifier = MerkleVerifier::new(proof.leaf_hash_id);
+    verifier.verify(root, elems, proof)
 }
 
 fn verify_path(root: &[u8], proof: &Proof, pl: &[LayerItem]) -> Result<(), MerkleError> {
@@ -374,28 +490,6 @@ fn verify_partial_layer_up(
     }
 
     Ok(new_pl)
-}
-
-fn hash_leaves(
-    elems: &HashMap<u64, Vec<u8>>,
-    tree_depth: u8,
-) -> Result<HashMap<u64, Vec<u8>>, MerkleError> {
-    let mut hashed_leaves = HashMap::with_capacity(elems.len());
-
-    for (&i, data) in elems.iter() {
-        if i >= (1u64 << tree_depth) {
-            return Err(MerkleError::Generic(format!(
-                "pos {} >= 2^treeDepth {}: {}",
-                i,
-                1u64 << tree_depth,
-                MerkleError::PosOutOfBound
-            )));
-        }
-        // Hash leaves with domain separator "MX"
-        hashed_leaves.insert(i, sha256_hash_with_prefix(HashId::Message, data));
-    }
-
-    Ok(hashed_leaves)
 }
 
 fn convert_indexes(
