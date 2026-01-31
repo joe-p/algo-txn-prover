@@ -1,5 +1,8 @@
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+
+// Constants
+const HASH_SIZE: usize = 32; // SHA-256 produces 32-byte hashes
 
 // Domain separators for Algorand Merkle tree (from protocol/hash.go)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,11 +21,14 @@ impl HashId {
     }
 }
 
-// Placeholder types - to be implemented properly later
+/// Represents a block containing a collection of transactions.
+/// This is a placeholder type to be implemented properly later.
 pub struct Block {
     pub transactions: Vec<Transaction>,
 }
 
+/// Represents a transaction with raw data.
+/// This is a placeholder type to be implemented properly later.
 #[derive(Clone)]
 pub struct Transaction {
     pub data: Vec<u8>,
@@ -56,18 +62,28 @@ impl std::fmt::Display for MerkleError {
 
 impl std::error::Error for MerkleError {}
 
-// Layer is a layer of nodes in the Merkle tree
+/// A layer of nodes in the Merkle tree, where each node is represented as a hash (Vec<u8>).
 pub type Layer = Vec<Vec<u8>>;
 
-// Tree is a Merkle tree
+/// A Merkle tree structure containing all levels from leaves to root.
+///
+/// The tree stores all intermediate layers, allowing for efficient proof generation.
+/// For vector commitments, elements are padded to the next power of 2.
 pub struct Tree {
+    /// All layers of the tree, from leaves (level 0) to root (last level)
     pub levels: Vec<Layer>,
+    /// Number of original elements in the tree (before padding for vector commitments)
     pub num_of_elements: u64,
+    /// Whether this tree represents a vector commitment (padded to power of 2)
     pub is_vector_commitment: bool,
+    /// The hash ID used for hashing leaf elements
     pub leaf_hash_id: HashId,
 }
 
-// MerkleTreeBuilder is used to construct Merkle trees with a specific leaf hash ID
+/// Builder for constructing Merkle trees with a specific leaf hash ID.
+///
+/// This builder allows configuring the domain separator used for hashing leaf elements,
+/// which is important for ensuring domain separation in cryptographic protocols.
 pub struct MerkleTreeBuilder {
     leaf_hash_id: HashId,
 }
@@ -131,7 +147,7 @@ impl Default for MerkleTreeBuilder {
 
 impl Tree {
     fn top_layer(&self) -> &Layer {
-        &self.levels[self.levels.len() - 1]
+        self.levels.last().expect("levels should not be empty")
     }
 
     /// Root returns the root hash of the tree.
@@ -213,20 +229,17 @@ impl Tree {
         let n = l.len();
         let mut new_layer = Vec::with_capacity(n.div_ceil(2));
 
+        // Zero hash for missing right siblings
+        let zero_hash = vec![0u8; HASH_SIZE];
+
         for i in (0..n).step_by(2) {
             let left = &l[i];
+            let right = l.get(i + 1).unwrap_or(&zero_hash);
 
-            // Create buffer of 2*hash_size bytes (64 bytes for SHA256)
-            // and copy left and right hashes
-            let mut buf = vec![0u8; 64];
-            buf[..left.len()].copy_from_slice(left);
-
-            // If there's a right sibling, copy it; otherwise leave as zeros
-            if i + 1 < n {
-                let right = &l[i + 1];
-                buf[32..32 + right.len()].copy_from_slice(right);
-            }
-            // If i+1 >= n, the right side remains zeros (implicit zero for missing nodes)
+            // Create buffer of 2*HASH_SIZE bytes for left and right hashes
+            let mut buf = Vec::with_capacity(2 * HASH_SIZE);
+            buf.extend_from_slice(left);
+            buf.extend_from_slice(right);
 
             // Hash with domain separator "MA" (protocol.MerkleArrayNode)
             new_layer.push(sha256_hash_with_prefix(HashId::MerkleArrayNode, &buf));
@@ -243,14 +256,23 @@ struct LayerItem {
     hash: Vec<u8>,
 }
 
-// Proof represents a Merkle proof
+/// A Merkle proof for verifying membership of elements in a tree.
+///
+/// Contains the authentication path (sibling hashes) needed to reconstruct
+/// the root hash from leaf elements.
 pub struct Proof {
+    /// Authentication path containing sibling hashes from leaf to root
     pub path: Vec<Vec<u8>>,
+    /// Depth of the tree (number of levels - 1)
     pub tree_depth: u8,
+    /// The hash ID used for hashing leaf elements
     pub leaf_hash_id: HashId,
 }
 
-// MerkleVerifier is used to verify Merkle proofs with a specific leaf hash ID
+/// Verifier for checking Merkle proofs with a specific leaf hash ID.
+///
+/// This verifier is configured with a domain separator for leaf hashing,
+/// ensuring that proofs are verified using the correct hashing scheme.
 pub struct MerkleVerifier {
     leaf_hash_id: HashId,
 }
@@ -357,19 +379,11 @@ fn generate_vector_commitment_elements(elements: &[Vec<u8>]) -> Vec<Vec<u8>> {
     }
 
     // Round up to next power of 2
-    let mut n = len as u64;
-    n -= 1;
-    n |= n >> 1;
-    n |= n >> 2;
-    n |= n >> 4;
-    n |= n >> 8;
-    n |= n >> 16;
-    n |= n >> 32;
-    n += 1;
+    let n = len.next_power_of_two();
 
     let mut result = elements.to_vec();
     // Pad with empty vectors to reach power of 2
-    result.resize(n as usize, Vec::new());
+    result.resize(n, Vec::new());
     result
 }
 
@@ -397,7 +411,7 @@ pub fn verify(
 }
 
 fn verify_path(root: &[u8], proof: &Proof, pl: &[LayerItem]) -> Result<(), MerkleError> {
-    let mut hints = proof.path.clone();
+    let mut hints: VecDeque<Vec<u8>> = proof.path.iter().cloned().collect();
     let mut pl = pl.to_vec();
     let mut level: usize = 0;
 
@@ -409,18 +423,21 @@ fn verify_path(root: &[u8], proof: &Proof, pl: &[LayerItem]) -> Result<(), Merkl
     inspect_root(root, &pl)
 }
 
-// For verification, we consume from the proof path when sibling is not in partial layer
-fn verify_partial_layer_up(
+/// Common logic for computing parent layer from partial layer
+/// The `get_sibling` closure is called when a sibling is not in the partial layer
+fn compute_parent_layer<F>(
     pl: &[LayerItem],
-    _tree_level: usize,
-    hints: &mut Vec<Vec<u8>>,
-) -> Result<Vec<LayerItem>, MerkleError> {
+    mut get_sibling: F,
+) -> Result<Vec<LayerItem>, MerkleError>
+where
+    F: FnMut(u64) -> Result<Vec<u8>, MerkleError>,
+{
     let mut new_pl: Vec<LayerItem> = Vec::with_capacity(pl.len());
     let mut i = 0;
 
     while i < pl.len() {
         let item = &pl[i];
-        let sibling_pos = if item.pos.is_multiple_of(2) {
+        let sibling_pos = if item.pos % 2 == 0 {
             item.pos + 1
         } else {
             item.pos - 1
@@ -433,23 +450,20 @@ fn verify_partial_layer_up(
             i += 1;
             pl[i].hash.clone()
         } else {
-            // Get sibling from proof path
-            if hints.is_empty() {
-                return Err(MerkleError::Generic("insufficient hints".to_string()));
-            }
-            hints.remove(0)
+            // Get sibling from external source (proof path or tree level)
+            get_sibling(sibling_pos)?
         };
 
-        let (left, right) = if item.pos.is_multiple_of(2) {
+        let (left, right) = if item.pos % 2 == 0 {
             (&item.hash, &sibling_hash)
         } else {
             (&sibling_hash, &item.hash)
         };
 
-        // Create buffer of 2*hash_size bytes (64 bytes for SHA256)
-        let mut buf = vec![0u8; 64];
+        // Create buffer of 2*HASH_SIZE bytes for left and right hashes
+        let mut buf = vec![0u8; 2 * HASH_SIZE];
         buf[..left.len()].copy_from_slice(left);
-        buf[32..32 + right.len()].copy_from_slice(right);
+        buf[HASH_SIZE..HASH_SIZE + right.len()].copy_from_slice(right);
 
         // Hash with domain separator "MA"
         new_pl.push(LayerItem {
@@ -461,6 +475,19 @@ fn verify_partial_layer_up(
     }
 
     Ok(new_pl)
+}
+
+// For verification, we consume from the proof path when sibling is not in partial layer
+fn verify_partial_layer_up(
+    pl: &[LayerItem],
+    _tree_level: usize,
+    hints: &mut VecDeque<Vec<u8>>,
+) -> Result<Vec<LayerItem>, MerkleError> {
+    compute_parent_layer(pl, |_sibling_pos| {
+        hints
+            .pop_front()
+            .ok_or_else(|| MerkleError::Generic("insufficient hints".to_string()))
+    })
 }
 
 fn convert_indexes(
@@ -529,58 +556,19 @@ fn merkle_tree_to_vector_commitment_index(idx: u64, tree_depth: u8) -> Result<u6
     Ok(result)
 }
 
-// Partial layer operations
+// Partial layer operations - for building proofs from the tree
 fn partial_layer_up(
     pl: &[LayerItem],
     tree_level: usize,
     all_levels: &[Layer],
     path: &mut Vec<Vec<u8>>,
 ) -> Result<Vec<LayerItem>, MerkleError> {
-    let mut new_pl: Vec<LayerItem> = Vec::with_capacity(pl.len());
-    let mut i = 0;
-
-    while i < pl.len() {
-        let item = &pl[i];
-        let sibling_pos = if item.pos.is_multiple_of(2) {
-            item.pos + 1
-        } else {
-            item.pos - 1
-        };
-
-        // Check if sibling is in the current partial layer
-        let sibling_in_pl = i + 1 < pl.len() && pl[i + 1].pos == sibling_pos;
-
-        let sibling_hash = if sibling_in_pl {
-            i += 1;
-            pl[i].hash.clone()
-        } else {
-            // Sibling is not in our proof set, add it to the proof path
-            let hash = all_levels[tree_level][sibling_pos as usize].clone();
-            path.push(hash.clone());
-            hash
-        };
-
-        let (left, right) = if item.pos.is_multiple_of(2) {
-            (&item.hash, &sibling_hash)
-        } else {
-            (&sibling_hash, &item.hash)
-        };
-
-        // Create buffer of 2*hash_size bytes (64 bytes for SHA256)
-        let mut buf = vec![0u8; 64];
-        buf[..left.len()].copy_from_slice(left);
-        buf[32..32 + right.len()].copy_from_slice(right);
-
-        // Hash with domain separator "MA"
-        new_pl.push(LayerItem {
-            pos: item.pos / 2,
-            hash: sha256_hash_with_prefix(HashId::MerkleArrayNode, &buf),
-        });
-
-        i += 1;
-    }
-
-    Ok(new_pl)
+    compute_parent_layer(pl, |sibling_pos| {
+        // Sibling is not in our proof set, add it to the proof path
+        let hash = all_levels[tree_level][sibling_pos as usize].clone();
+        path.push(hash.clone());
+        Ok(hash)
+    })
 }
 
 // Helper function to compute SHA-256 hash with domain separator
