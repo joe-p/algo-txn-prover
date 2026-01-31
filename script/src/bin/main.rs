@@ -91,6 +91,7 @@ fn main() {
 
         // Record the number of cycles executed.
         println!("Number of cycles: {}", report.total_instruction_count());
+        println!("Gas used: {:?}", report.gas.unwrap());
 
         assert_eq!(sender, sender_input);
         assert_eq!(root, block.transactions_root_sha256.unwrap().as_slice());
