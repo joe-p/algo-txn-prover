@@ -535,14 +535,22 @@ mod tests {
 
         let mut round = status.last_round;
         let block = loop {
-            if let Ok(resp) = algod.get_block(round, None).await {
-                let txn_count = resp.block.transactions.as_ref().map_or(0, |t| t.len());
-                if txn_count >= min_txns && txn_count <= max_txns {
-                    println!("Using block {} with {} txns", round, txn_count);
-                    break resp.block;
+            match algod.get_block(round, None).await {
+                Ok(resp) => {
+                    let txn_count = resp.block.transactions.as_ref().map_or(0, |t| t.len());
+                    if txn_count >= min_txns && txn_count <= max_txns {
+                        println!("Using block {} with {} txns", round, txn_count);
+                        break resp.block;
+                    }
+
+                    println!("Skipping block {} with {} txns", round, txn_count);
+                }
+                Err(e) => {
+                    panic!("Failed to get block for round {} {:#?}", round, e);
                 }
             }
             round -= 1;
+
             if round < status.last_round - 1000 {
                 panic!("Could not find suitable block within 1000 rounds");
             }
@@ -579,5 +587,7 @@ mod tests {
     #[tokio::test]
     async fn test_e2e_3_tree() {
         block_test(AlgodClient::mainnet(), 3, usize::MAX).await;
+        let algod = algod_client::AlgodClient::testnet();
+        block_test(algod, 1, 1).await;
     }
 }

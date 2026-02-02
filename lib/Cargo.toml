@@ -11,4 +11,4 @@ thiserror = "1.0"
 
 [dev-dependencies]
 tokio = { version = "1.49.0", features = ["macros"] }
-algod_client = { workspace = true, features = ["default_client"]}
+algod_client = { workspace = true, features = ["default_client"] }

@@ -4,7 +4,6 @@ name = "algo-txn-prover-program"
 edition = "2021"
 
 [dependencies]
-alloy-sol-types = { workspace = true }
 sp1-zkvm = "5.0.8"
 algo-txn-prover-lib = { path = "../lib" }
 sha2 = "0.10.9"

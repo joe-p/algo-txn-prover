@@ -12,7 +12,7 @@
 
 use algod_client::models::Block;
 use clap::Parser;
-use sp1_sdk::{include_elf, ProverClient, SP1Stdin};
+use sp1_sdk::{include_elf, Prover, ProverClient, SP1Stdin};
 
 /// The ELF (executable and linkable format) file for the Succinct RISC-V zkVM.
 pub const PROVER_ELF: &[u8] = include_elf!("algo-txn-prover-program");
@@ -29,15 +29,25 @@ struct Args {
 }
 
 async fn get_block(min_txns: usize, max_txns: usize) -> Block {
-    let algod = algod_client::AlgodClient::testnet();
+    let algod = algod_client::AlgodClient::mainnet();
     let status = algod.get_status().await.unwrap();
 
     let mut round = status.last_round;
     loop {
-        if let Ok(resp) = algod.get_block(round, None).await {
-            let txn_count = resp.block.transactions.as_ref().map_or(0, |t| t.len());
-            if txn_count >= min_txns && txn_count <= max_txns {
-                return resp.block;
+        println!("Checking round {}", round);
+        match algod.get_block(round, None).await {
+            Ok(resp) => {
+                let txn_count = resp.block.transactions.as_ref().map_or(0, |t| t.len());
+                if txn_count >= min_txns && txn_count <= max_txns {
+                    println!(
+                        "Found block for round {} with {} transactions",
+                        round, txn_count
+                    );
+                    return resp.block;
+                }
+            }
+            Err(e) => {
+                println!("Failed to get block for round {} {:#?}", round, e);
             }
         }
         round -= 1;
@@ -65,7 +75,7 @@ fn main() {
     let block = rt.block_on(get_block(2, usize::MAX));
 
     // Setup the prover client.
-    let client = ProverClient::from_env();
+    let client = ProverClient::builder().network().build();
 
     // Setup the inputs.
     let sender_input = block.transactions.as_ref().unwrap()[1]
@@ -103,10 +113,14 @@ fn main() {
         // Generate the proof
         let proof = client
             .prove(&pk, &stdin)
+            .groth16()
             .run()
             .expect("failed to generate proof");
 
         println!("Successfully generated proof!");
+
+        // Write proof to a file
+        std::fs::write("txn_proof.sp1proof", proof.bytes()).expect("failed to write proof to file");
 
         // Verify the proof.
         client.verify(&proof, &vk).expect("failed to verify proof");
