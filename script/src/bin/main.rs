@@ -11,6 +11,8 @@
 //! ```
 
 use algod_client::models::Block;
+use algokit_transact::Address;
+use base64::{prelude::BASE64_STANDARD, Engine};
 use clap::Parser;
 use sp1_sdk::{include_elf, Prover, ProverClient, SP1Stdin};
 
@@ -131,6 +133,26 @@ fn main() {
 
         let groth_proof = proof.proof.try_as_groth_16().expect("not a groth16 proof");
 
+        let committed_root = proof
+            .public_values
+            .as_slice()
+            .get(0..32)
+            .expect("missing committed root in public values");
+
+        let committed_sender = proof
+            .public_values
+            .as_slice()
+            .get(32..64)
+            .expect("missing committed sender in public values");
+
+        let b64_root = BASE64_STANDARD.encode(committed_root);
+
+        let committed_sender_addr = Address(committed_sender.try_into().unwrap()).as_str();
+
+        println!("Obtained proof that {committed_sender_addr} sent a transaction in block round {} with root {b64_root}",
+            block.round.unwrap()
+        );
+
         std::fs::write("sp1_proof.hex", groth_proof.raw_proof)
             .expect("failed to write proof to file");
 
@@ -140,7 +162,13 @@ fn main() {
         std::fs::write("sp1_vk.bin", *sp1_verifier::GROTH16_VK_BYTES)
             .expect("failed to write vk to file");
 
-        std::fs::write("meta.toml", format!("round = {}", block.round.unwrap()))
-            .expect("failed to write elf to file");
+        std::fs::write(
+            "meta.toml",
+            format!(
+                "round = {}\nroot = \"{b64_root}\"\nsender = \"{committed_sender_addr}\"",
+                block.round.unwrap()
+            ),
+        )
+        .expect("failed to write elf to file");
     }
 }
