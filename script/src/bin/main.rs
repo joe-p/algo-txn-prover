@@ -75,7 +75,9 @@ fn main() {
     let block = rt.block_on(get_block(2, usize::MAX));
 
     // Setup the prover client.
-    let client = ProverClient::builder().network().build();
+    let client = ProverClient::builder()
+        .network_for(sp1_sdk::network::NetworkMode::Mainnet)
+        .build();
 
     // Setup the inputs.
     let sender_input = block.transactions.as_ref().unwrap()[1]
@@ -107,8 +109,13 @@ fn main() {
         assert_eq!(root, block.transactions_root_sha256.unwrap().as_slice());
         println!("Output verified successfully.");
     } else {
+        let setup_start = std::time::Instant::now();
         // Setup the program for proving.
-        let (pk, vk) = client.setup(PROVER_ELF);
+        let (pk, _) = client.setup(PROVER_ELF);
+        let setup_duration = setup_start.elapsed();
+        println!("Setup completed in {:?}", setup_duration);
+
+        let prove_start = std::time::Instant::now();
 
         // Generate the proof
         let proof = client
@@ -117,13 +124,23 @@ fn main() {
             .run()
             .expect("failed to generate proof");
 
+        let prove_duration = prove_start.elapsed();
+        println!("Proving completed in {:?}", prove_duration);
+
         println!("Successfully generated proof!");
 
-        // Write proof to a file
-        std::fs::write("txn_proof.sp1proof", proof.bytes()).expect("failed to write proof to file");
+        let groth_proof = proof.proof.try_as_groth_16().expect("not a groth16 proof");
 
-        // Verify the proof.
-        client.verify(&proof, &vk).expect("failed to verify proof");
-        println!("Successfully verified proof!");
+        std::fs::write("sp1_proof.hex", groth_proof.raw_proof)
+            .expect("failed to write proof to file");
+
+        std::fs::write("sp1_inputs.bin", proof.public_values.as_slice())
+            .expect("failed to write inputs to file");
+
+        std::fs::write("sp1_vk.bin", *sp1_verifier::GROTH16_VK_BYTES)
+            .expect("failed to write vk to file");
+
+        std::fs::write("meta.toml", format!("round = {}", block.round.unwrap()))
+            .expect("failed to write elf to file");
     }
 }
