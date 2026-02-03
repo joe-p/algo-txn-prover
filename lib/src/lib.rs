@@ -8,11 +8,11 @@ const HASH_SIZE: usize = 32;
 /// Domain separators for Algorand hashing (from protocol/hash.go)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HashId {
-    Message,                          // "MX" - generic message
-    MerkleArrayNode,                  // "MA" - internal merkle nodes
-    TxnMerkleLeaf,                    // "TL" - transaction merkle leaves
-    SignedTxnInBlock,                 // "STIB" - signed transaction in block
-    MerkleVectorCommitmentBottomLeaf, // "MB" - padding for vector commitments
+    Message,                     // "MX" - generic message
+    MerkleArrayNode,             // "MA" - internal merkle nodes
+    TxnMerkleLeaf,               // "TL" - transaction merkle leaves
+    SignedTxnInBlock,            // "STIB" - signed transaction in block
+    MerkleBitReversedBottomLeaf, // "MB" - padding for bit reversed trees
 }
 
 impl HashId {
@@ -22,7 +22,7 @@ impl HashId {
             HashId::MerkleArrayNode => b"MA",
             HashId::TxnMerkleLeaf => b"TL",
             HashId::SignedTxnInBlock => b"STIB",
-            HashId::MerkleVectorCommitmentBottomLeaf => b"MB",
+            HashId::MerkleBitReversedBottomLeaf => b"MB",
         }
     }
 
@@ -72,7 +72,7 @@ pub type Layer = Vec<Vec<u8>>;
 pub struct Tree {
     levels: Vec<Layer>,
     num_of_elements: u64,
-    is_vector_commitment: bool,
+    is_bit_reversed: bool,
     leaf_hash_id: HashId,
 }
 
@@ -83,7 +83,7 @@ impl Tree {
         let mut tree = Self {
             levels: Vec::new(),
             num_of_elements,
-            is_vector_commitment: false,
+            is_bit_reversed: false,
             leaf_hash_id,
         };
         tree.build_layers(leaves);
@@ -96,14 +96,14 @@ impl Tree {
         Self::from_leaves(leaves, leaf_hash_id)
     }
 
-    /// Build a vector commitment tree from pre-hashed leaves
-    pub fn vector_commitment_from_leaves(
+    /// Build a bit reversed tree from pre-hashed leaves
+    pub fn bit_reversed_from_leaves(
         leaves: Vec<Vec<u8>>,
         original_count: usize,
         leaf_hash_id: HashId,
     ) -> Self {
         let mut tree = Self::from_leaves(leaves, leaf_hash_id);
-        tree.is_vector_commitment = true;
+        tree.is_bit_reversed = true;
         tree.num_of_elements = original_count as u64;
         tree
     }
@@ -125,7 +125,7 @@ impl Tree {
         }
 
         let tree_depth = self.depth();
-        let pos = if self.is_vector_commitment {
+        let pos = if self.is_bit_reversed {
             bit_reverse(idx, tree_depth)
         } else {
             idx
@@ -215,8 +215,8 @@ impl Proof {
         self.verify_path(root, pl)
     }
 
-    /// Verify vector commitment elements against a root hash
-    pub fn verify_vector_commitment(
+    /// Verify bit reversed elements against a root hash
+    pub fn verify_bit_reversed(
         &self,
         root: &[u8],
         elems: &HashMap<u64, Vec<u8>>,
@@ -315,12 +315,12 @@ impl TxnMerkleElem {
     }
 }
 
-/// Build a transaction merkle tree vector commitment from a block.
+/// Build a transaction merkle tree bit reversed commitment from a block.
 pub fn txn_merkle_tree(block: &Block) -> Tree {
     let elems = TxnMerkleElem::from_block(block);
     let num_txns = elems.len();
 
-    let bottom_hash = HashId::MerkleVectorCommitmentBottomLeaf.hash(&[]);
+    let bottom_hash = HashId::MerkleBitReversedBottomLeaf.hash(&[]);
 
     // Special case: 0 or 1 elements use paddedLen=1
     if num_txns <= 1 {
@@ -329,7 +329,7 @@ pub fn txn_merkle_tree(block: &Block) -> Tree {
         } else {
             elems[0].hash()
         };
-        return Tree::vector_commitment_from_leaves(vec![leaf], num_txns, HashId::TxnMerkleLeaf);
+        return Tree::bit_reversed_from_leaves(vec![leaf], num_txns, HashId::TxnMerkleLeaf);
     }
 
     // Calculate tree dimensions
@@ -348,7 +348,7 @@ pub fn txn_merkle_tree(block: &Block) -> Tree {
         })
         .collect();
 
-    Tree::vector_commitment_from_leaves(leaves, num_txns, HashId::TxnMerkleLeaf)
+    Tree::bit_reversed_from_leaves(leaves, num_txns, HashId::TxnMerkleLeaf)
 }
 
 // --- Internal helpers ---
@@ -569,7 +569,7 @@ mod tests {
             elems.insert(idx as u64, elem.raw_leaf());
 
             proof
-                .verify_vector_commitment(&tree.root(), &elems)
+                .verify_bit_reversed(&tree.root(), &elems)
                 .unwrap_or_else(|e| panic!("Proof failed for txn {}: {:?}", idx, e));
         }
     }
