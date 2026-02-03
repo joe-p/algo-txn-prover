@@ -10,24 +10,22 @@ pub fn main() {
     let sender = sp1_zkvm::io::read::<[u8; 32]>();
 
     let block = Block::from_msgpack(&block_bytes).unwrap();
+    let block_root = block.transactions_root_sha256.as_ref().unwrap();
 
-    let txn = block
-        .clone()
+    let txn = &block
         .transactions
+        .as_ref()
         .unwrap()
         .get(txn_idx as usize)
         .unwrap()
         .signed_transaction
-        .transaction
-        .clone();
+        .transaction;
 
     assert_eq!(txn.header().sender.0, sender);
 
-    let block_root = block.clone().transactions_root_sha256.unwrap();
-
     let tree = txn_merkle_tree(&block);
 
-    assert_eq!(tree.root(), block_root);
+    assert_eq!(tree.root(), *block_root);
 
     sp1_zkvm::io::commit_slice(&tree.root());
     sp1_zkvm::io::commit_slice(&sender);
