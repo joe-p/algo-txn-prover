@@ -153,10 +153,10 @@ fn main() {
             block.round.unwrap()
         );
 
-        std::fs::write("sp1_proof.hex", groth_proof.raw_proof)
+        std::fs::write("sp1_proof.hex", groth_proof.encoded_proof)
             .expect("failed to write proof to file");
 
-        std::fs::write("sp1_inputs.bin", proof.public_values.as_slice())
+        std::fs::write("sp1_inputs.hex", groth_proof.public_inputs.join(""))
             .expect("failed to write inputs to file");
 
         std::fs::write("sp1_vk.bin", *sp1_verifier::GROTH16_VK_BYTES)
